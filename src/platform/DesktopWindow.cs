@@ -19,6 +19,14 @@ public partial class DesktopWindow : Node
 	/// <summary>Window rectangle in screen pixels. Logic coordinates are relative to its origin.</summary>
 	public Rect2I ScreenRect { get; private set; }
 
+	/// <summary>
+	/// The primary monitor's top-left in Godot screen coordinates. Godot puts its screen origin at the
+	/// top-left of all monitors together; Win32 APIs use the primary monitor's top-left. With a monitor
+	/// left of or above the primary one the two differ, so Win32 positions are converted with this
+	/// (see <see cref="LucioO.Core.ScreenSpace"/>).
+	/// </summary>
+	public Vector2I NativeOffset { get; private set; }
+
 	private Vector2[]? _petRegion;
 	private bool _capturing;
 	private IntPtr _hwnd;
@@ -38,6 +46,7 @@ public partial class DesktopWindow : Node
 		window.TransparentBg = true;
 
 		int screen = DisplayServer.GetPrimaryScreen();
+		NativeOffset = DisplayServer.ScreenGetPosition(screen);
 		Rect2I usable = DisplayServer.ScreenGetUsableRect(screen);
 		var full = new Rect2I(DisplayServer.ScreenGetPosition(screen), DisplayServer.ScreenGetSize(screen));
 		if (usable == full)

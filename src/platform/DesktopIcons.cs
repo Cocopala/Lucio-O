@@ -2,11 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Godot;
+using LucioO.Core;
 using LucioO.Platform.Win32;
 
 namespace LucioO.Platform;
 
-/// <summary>A desktop icon: its list index, its bounds and its anchor position, both in screen pixels.</summary>
+/// <summary>A desktop icon: its list index, its bounds and its anchor position, both in Godot screen pixels.</summary>
 public readonly record struct DesktopIcon(int Index, Rect2 Bounds, Vector2 Position);
 
 /// <summary>
@@ -24,12 +25,18 @@ public sealed class DesktopIcons
 	private readonly List<Rect2> _covering = new();
 	private IntPtr _listView;
 	private IntPtr _desktopRoot;
+	/// <summary>The list view's client origin in Windows screen coordinates, physical pixels (origin = primary monitor).</summary>
 	private Vector2 _clientOrigin;
+	/// <summary>Where the primary monitor's top-left is in Godot screen coordinates; see <see cref="ScreenSpace"/>.</summary>
+	private readonly Vector2I _nativeOffset;
 	private ShellInterop.IFolderView? _folderView;
 
-	public DesktopIcons(IntPtr ownWindow)
+	/// <param name="ownWindow">The pet's window, which never counts as covering an icon.</param>
+	/// <param name="nativeOffset">Primary monitor's position in Godot screen coordinates (<see cref="DesktopWindow.NativeOffset"/>).</param>
+	public DesktopIcons(IntPtr ownWindow, Vector2I nativeOffset)
 	{
 		_ownWindow = ownWindow;
+		_nativeOffset = nativeOffset;
 		_coverCallback = CollectCovering;
 	}
 
@@ -81,10 +88,10 @@ public sealed class DesktopIcons
 				{
 					continue;
 				}
-				var bounds = new Rect2(rect.Left + _clientOrigin.X, rect.Top + _clientOrigin.Y, rect.Right - rect.Left, rect.Bottom - rect.Top);
-				if (!IsCovered(bounds.GetCenter()))
+				var bounds = new Rect2(rect.Left + ViewOrigin.X, rect.Top + ViewOrigin.Y, rect.Right - rect.Left, rect.Bottom - rect.Top);
+				if (!IsCovered(ScreenSpace.GodotToNative(bounds.GetCenter(), _nativeOffset)))
 				{
-					into.Add(new DesktopIcon(i, bounds, new Vector2(point.X, point.Y) + _clientOrigin));
+					into.Add(new DesktopIcon(i, bounds, new Vector2(point.X, point.Y) + ViewOrigin));
 				}
 			}
 			return true;
@@ -106,8 +113,8 @@ public sealed class DesktopIcons
 		{
 			return;
 		}
-		int x = Mathf.RoundToInt(screenPosition.X - _clientOrigin.X);
-		int y = Mathf.RoundToInt(screenPosition.Y - _clientOrigin.Y);
+		int x = Mathf.RoundToInt(screenPosition.X - ViewOrigin.X);
+		int y = Mathf.RoundToInt(screenPosition.Y - ViewOrigin.Y);
 		// MAKELPARAM: two signed 16-bit coordinates.
 		var lParam = (IntPtr)((y << 16) | (x & 0xFFFF));
 		Send(NativeMethods.LvmSetItemPosition, (IntPtr)index, lParam, out _);
@@ -135,8 +142,8 @@ public sealed class DesktopIcons
 			pidl = _folderView.Item(index);
 			var point = new NativeMethods.Point
 			{
-				X = Mathf.RoundToInt(screenPosition.X - _clientOrigin.X),
-				Y = Mathf.RoundToInt(screenPosition.Y - _clientOrigin.Y),
+				X = Mathf.RoundToInt(screenPosition.X - ViewOrigin.X),
+				Y = Mathf.RoundToInt(screenPosition.Y - ViewOrigin.Y),
 			};
 			_folderView.SelectAndPositionItems(1, new[] { pidl }, new[] { point }, ShellInterop.SvsiPositionItem);
 		}
@@ -174,7 +181,7 @@ public sealed class DesktopIcons
 			}
 			pidl = _folderView.Item(index);
 			NativeMethods.Point p = _folderView.GetItemPosition(pidl);
-			return new Vector2(p.X, p.Y) + _clientOrigin;
+			return new Vector2(p.X, p.Y) + ViewOrigin;
 		}
 		catch (COMException)
 		{
@@ -217,11 +224,28 @@ public sealed class DesktopIcons
 			return false;
 		}
 		_desktopRoot = NativeMethods.GetAncestor(defView, NativeMethods.GaRoot);
+		// Icon positions are physical pixels relative to the list view, so its origin has to be read in
+		// physical pixels too. Godot's process is only system-DPI aware, where ClientToScreen scales
+		// coordinates on monitors whose DPI differs from the primary one's.
 		var origin = new NativeMethods.Point();
-		NativeMethods.ClientToScreen(_listView, ref origin);
+		IntPtr previous = NativeMethods.SetThreadDpiAwarenessContext(NativeMethods.DpiAwarenessContextPerMonitorAwareV2);
+		try
+		{
+			NativeMethods.ClientToScreen(_listView, ref origin);
+		}
+		finally
+		{
+			if (previous != IntPtr.Zero)
+			{
+				NativeMethods.SetThreadDpiAwarenessContext(previous);
+			}
+		}
 		_clientOrigin = new Vector2(origin.X, origin.Y);
 		return true;
 	}
+
+	/// <summary>The list view's client origin in Godot screen coordinates: every position this class takes or returns is in those.</summary>
+	private Vector2 ViewOrigin => ScreenSpace.NativeToGodot(_clientOrigin, _nativeOffset);
 
 	private bool Send(uint message, IntPtr wParam, IntPtr lParam, out IntPtr result) =>
 		NativeMethods.SendMessageTimeout(_listView, message, wParam, lParam, NativeMethods.SmtoAbortIfHung, TimeoutMs, out result) != IntPtr.Zero;

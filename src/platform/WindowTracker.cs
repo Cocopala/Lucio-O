@@ -34,22 +34,30 @@ public partial class WindowTracker : Node
 	// Held in a field so the GC cannot collect the delegate while native code still calls it.
 	private NativeMethods.EnumWindowsProc? _callback;
 	private Rect2I _screen;
+	private Vector2I _nativeOffset;
 	private IntPtr _ownWindow;
 	private float _untilPoll;
 	private bool _running;
 	private bool _log;
 
-	public void Begin(Rect2I screenRect)
+	/// <param name="screenRect">The pet window's rectangle, Godot screen coordinates.</param>
+	/// <param name="nativeOffset">Primary monitor's position in Godot screen coordinates (<see cref="DesktopWindow.NativeOffset"/>).</param>
+	public void Begin(Rect2I screenRect, Vector2I nativeOffset)
 	{
 		if (!OperatingSystem.IsWindows())
 		{
 			return;
 		}
 		_screen = screenRect;
+		_nativeOffset = nativeOffset;
 		_ownWindow = (IntPtr)DisplayServer.WindowGetNativeHandle(DisplayServer.HandleType.WindowHandle);
 		_callback = OnWindow;
 		// Run with `-- --debug-windows` to print what is detected.
 		_log = Array.IndexOf(OS.GetCmdlineUserArgs(), "--debug-windows") >= 0;
+		if (_log)
+		{
+			GD.Print($"[windows] screen={_screen} nativeOffset={_nativeOffset}");
+		}
 		_running = true;
 	}
 
@@ -103,7 +111,8 @@ public partial class WindowTracker : Node
 			return true;
 		}
 
-		var screenRect = new Rect2(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+		// DWM reports Windows screen coordinates; everything else here is Godot screen coordinates.
+		Rect2 screenRect = ScreenSpace.NativeToGodot(new Rect2(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top), _nativeOffset);
 		float area = screenRect.Size.X * screenRect.Size.Y;
 		if (area <= 0f)
 		{

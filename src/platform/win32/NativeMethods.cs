@@ -87,6 +87,13 @@ internal static class NativeMethods
 	[return: MarshalAs(UnmanagedType.Bool)]
 	public static extern bool ClientToScreen(IntPtr hWnd, ref Point point);
 
+	/// <summary>DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: coordinates in physical pixels on every monitor.</summary>
+	public static readonly IntPtr DpiAwarenessContextPerMonitorAwareV2 = new(-4);
+
+	/// <summary>Sets the calling thread's DPI awareness and returns the previous one (zero on failure).</summary>
+	[DllImport("user32.dll")]
+	public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
 	[DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
 	public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeoutMs, out IntPtr result);
 

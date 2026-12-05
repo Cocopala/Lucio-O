@@ -227,7 +227,16 @@ state machine class).
   slip off the small region and lose the release
 - The window never takes focus (`no_focus`), and once a second it restores its rectangle if a fullscreen
   game's resolution switch changed it
-- Phase 1 supports the primary monitor only; multiple monitors, resolution changes and taskbar moves come later
+- Phase 1 supports the primary monitor only; multiple monitors, resolution changes and taskbar moves come later.
+  On a multi-monitor desktop the pet, its walls, the windows it rides and the icons it pushes are all limited
+  to the primary monitor's usable area: windows mostly on other monitors are ignored, and icons on other
+  monitors are never pushed
+- Coordinates: Godot's screen origin is the top-left of all monitors together, Win32's is the primary
+  monitor's top-left. `NativeOffset` (the primary monitor's position in Godot coordinates) converts
+  between them through `ScreenSpace` (core); `DesktopIcons` and `WindowTracker` convert every Win32
+  position they read or write, so the rest of the code only sees Godot coordinates. The Win32 values used
+  (DWM frame bounds, icon positions, the icon view's origin read in a per-monitor-DPI scope) are physical
+  pixels, which equal Godot's pixels on the primary monitor
 
 ## 7. Tray icon and menu (src/ui/PetMenu.cs)
 
