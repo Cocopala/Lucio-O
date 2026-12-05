@@ -186,7 +186,8 @@ state machine class).
   halo as it fills, a slow breathing glow when full, a flash that speeds up during the wind-up. The
   "Ultimate light" export group tunes it. The light and halo use the mode accent, so the look stays the
   frog's own
-- `UltCast` has no effect of its own yet; the sound-barrier wave that pushes icons comes next
+- `UltCast` releases the sound barrier: a full green ring over the whole screen (5b) that pushes every
+  icon it reaches (5c)
 - `-- --ult-seconds N` fills it in N seconds to try it quickly; `-- --debug-motion` prints `[ult]` lines
 
 ## 5b. Effects layer (src/pet/fx/FxLayer.cs)
@@ -199,6 +200,11 @@ state machine class).
   override `MuzzleLocal` to point at its horn
 - No afterimages or speed lines (user feedback: too dizzying); motion is conveyed only by the shoe glow
 - All sizes are multiples of `BodyRadius`
+- **Sound barrier** (on `UltCast`): one full ring, always green (`BarrierColor`) whatever the mode, grows at
+  `BarrierSpeed` from the speaker's position at the moment of casting. Unlike the skill waves its origin
+  stays put, so the ring reads as a shockwave rather than a spray. Two fainter echo rings follow behind
+  the front; it ends once the echoes have left the window (`SoundBarrier.CoverRadius`, core). Tuned in
+  the "Sound barrier (ultimate)" export group
 
 ## 5c. Pushing desktop icons (src/pet/fx/IconPusher.cs + src/platform/DesktopIcons.cs)
 
@@ -208,6 +214,11 @@ state machine class).
   every frame against the real waves from `FxLayer.TryGetWaveFront` (the waves follow the speaker and
   sweep an area), so they match what is on screen. Distance is `PushDistance`, less farther away; green
   speed waves push twice as far (`SpeedPushMultiplier`). Icons **stay in their new position**
+- On `UltCast` the same icon read is done once, then every frame each icon the barrier ring touches
+  (`SoundBarrier.Reaches`, core) is pushed `UltPushDistance` (360 px) straight away from the ring's origin,
+  slower (`UltSlideDuration`) than a skill push, clamped so the whole icon stays on the primary monitor's
+  usable area (`SoundBarrier.Shift`). While the ring runs, skill casts do not push, and a skill push
+  still sliding an icon gives way to the barrier
 - Intermediate slide frames use `LVM_SETITEMPOSITION` (cheap); **the final position must go through the
   shell's `IFolderView::SelectAndPositionItems`** (`src/platform/win32/ShellInterop.cs`): changing only
   the list-view control leaves explorer's own layout unchanged, and the next desktop refresh puts the

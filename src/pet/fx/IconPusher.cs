@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using LucioO.Core;
 using LucioO.Pet.Logic;
 using LucioO.Platform;
 
@@ -24,6 +25,10 @@ public partial class IconPusher : Node
 	[Export] public float SlideDuration { get; set; } = 0.3f;
 	/// <summary>Wave reach in body radii at which pushes are weakest; matches FxLayer's largest reach.</summary>
 	[Export] public float FalloffReach { get; set; } = 3.8f;
+	/// <summary>How far the ultimate's sound barrier pushes every icon it reaches (px), straight away from its origin.</summary>
+	[Export] public float UltPushDistance { get; set; } = 360f;
+	/// <summary>The barrier's slide is slower than a skill's, so the shove reads as heavier.</summary>
+	[Export] public float UltSlideDuration { get; set; } = 0.45f;
 
 	private struct Push
 	{
@@ -31,6 +36,7 @@ public partial class IconPusher : Node
 		public Vector2 From;
 		public Vector2 To;
 		public float Time;
+		public float Duration;
 	}
 
 	private readonly List<DesktopIcon> _icons = new();
@@ -43,6 +49,8 @@ public partial class IconPusher : Node
 	private float _bodyRadius;
 	/// <summary>A cast's icons were read and its waves may still hit some.</summary>
 	private bool _sweeping;
+	/// <summary>Same for the ultimate's ring; while it runs, skill casts do not push.</summary>
+	private bool _barrierSweeping;
 	private bool _log;
 
 	public void Bind(PetController pet, FxLayer fx, float bodyRadius, Rect2I screenRect, Vector2I nativeOffset)
@@ -58,6 +66,7 @@ public partial class IconPusher : Node
 		_desktop = new DesktopIcons((IntPtr)DisplayServer.WindowGetNativeHandle(DisplayServer.HandleType.WindowHandle), nativeOffset);
 		_log = Array.IndexOf(OS.GetCmdlineUserArgs(), "--debug-icons") >= 0;
 		pet.SkillCast += OnSkillCast;
+		pet.UltCast += OnUltCast;
 		if (_log)
 		{
 			bool read = _desktop.CollectVisible(_icons);
@@ -76,6 +85,7 @@ public partial class IconPusher : Node
 		if (_pet is not null)
 		{
 			_pet.SkillCast -= OnSkillCast;
+			_pet.UltCast -= OnUltCast;
 		}
 	}
 
@@ -85,7 +95,11 @@ public partial class IconPusher : Node
 		{
 			return;
 		}
-		if (_sweeping)
+		if (_barrierSweeping)
+		{
+			SweepBarrier();
+		}
+		else if (_sweeping)
 		{
 			Sweep();
 		}
@@ -94,20 +108,72 @@ public partial class IconPusher : Node
 
 	private void OnSkillCast(PetMode mode)
 	{
-		if (!Enabled || _desktop is null || !_desktop.CanMove || !_desktop.CollectVisible(_icons))
+		if (_barrierSweeping)
 		{
-			_sweeping = false;
+			// The ring owns the icon list until it has crossed the screen.
 			return;
 		}
-		// Phase 1 is primary-monitor only: icons on other monitors are never pushed (the clamp below
-		// would otherwise pull them onto the primary one).
+		_sweeping = CollectIcons();
+	}
+
+	private void OnUltCast(PetMode mode)
+	{
+		_sweeping = false;
+		_barrierSweeping = CollectIcons();
+		if (_log)
+		{
+			GD.Print($"[icons] ultimate: {_icons.Count} icons in reach");
+		}
+	}
+
+	/// <summary>Reads the icons a cast may push and clears their hit flags. False when nothing can be pushed.</summary>
+	private bool CollectIcons()
+	{
+		if (!Enabled || _desktop is null || !_desktop.CanMove || !_desktop.CollectVisible(_icons))
+		{
+			return false;
+		}
+		// Phase 1 is primary-monitor only: icons on other monitors are never pushed (the clamp to the
+		// screen would otherwise pull them onto the primary one).
 		_icons.RemoveAll(icon => !_screen.HasPoint(icon.Bounds.GetCenter()));
 		_hit.Clear();
 		for (int i = 0; i < _icons.Count; i++)
 		{
 			_hit.Add(false);
 		}
-		_sweeping = _icons.Count > 0;
+		return _icons.Count > 0;
+	}
+
+	/// <summary>Pushes every icon the ultimate's ring has reached, straight away from where it started.</summary>
+	private void SweepBarrier()
+	{
+		if (_fx is null || !_fx.TryGetBarrier(out Vector2 localOrigin, out float radius))
+		{
+			_barrierSweeping = false;
+			return;
+		}
+		Vector2 origin = localOrigin + _screen.Position;
+		for (int i = 0; i < _icons.Count; i++)
+		{
+			DesktopIcon icon = _icons[i];
+			if (_hit[i] || !SoundBarrier.Reaches(origin, radius, icon.Bounds))
+			{
+				continue;
+			}
+			_hit[i] = true;
+			Vector2 shift = SoundBarrier.Shift(origin, icon.Bounds, UltPushDistance, _screen);
+			if (shift.LengthSquared() < 1f)
+			{
+				continue;
+			}
+			// A skill push still sliding this icon gives way to the barrier.
+			_pushes.RemoveAll(p => p.Index == icon.Index);
+			_pushes.Add(new Push { Index = icon.Index, From = icon.Position, To = icon.Position + shift, Duration = UltSlideDuration });
+			if (_log)
+			{
+				GD.Print($"[icons] barrier push #{icon.Index} at {icon.Bounds.GetCenter()} by {shift}");
+			}
+		}
 	}
 
 	/// <summary>Starts a push for every icon the waves cover this frame.</summary>
@@ -155,7 +221,7 @@ public partial class IconPusher : Node
 			{
 				continue;
 			}
-			_pushes.Add(new Push { Index = icon.Index, From = icon.Position, To = icon.Position + shift });
+			_pushes.Add(new Push { Index = icon.Index, From = icon.Position, To = icon.Position + shift, Duration = SlideDuration });
 			if (_log)
 			{
 				GD.Print($"[icons] push #{icon.Index} at {icon.Bounds.GetCenter()} by {shift}");
@@ -169,7 +235,7 @@ public partial class IconPusher : Node
 		{
 			Push push = _pushes[i];
 			push.Time += dt;
-			float t = Mathf.Min(push.Time / SlideDuration, 1f);
+			float t = Mathf.Min(push.Time / push.Duration, 1f);
 			float eased = 1f - (1f - t) * (1f - t);
 			if (t >= 1f)
 			{
