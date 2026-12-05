@@ -219,6 +219,12 @@ state machine class).
   slower (`UltSlideDuration`) than a skill push, clamped so the whole icon stays on the primary monitor's
   usable area (`SoundBarrier.Shift`). While the ring runs, skill casts do not push, and a skill push
   still sliding an icon gives way to the barrier
+- **Shields**: each icon the barrier reaches gets a green shield bubble when it lands (`ShieldLayer`, a
+  Node2D IconPusher creates; fades in 0.2 s, out over the last 1 s) and is locked there for
+  `ShieldSeconds` (5 s): every `ShieldCheckInterval` (0.1 s) IconPusher reads its position through the
+  shell view and, if it was dragged more than `ShieldTolerance` px away, places it back. Skill waves skip
+  shielded icons. "Pause icon pushing" also stops the lock. `IconShields` (core, unit tested) keeps the
+  timing and the lock rule
 - Intermediate slide frames use `LVM_SETITEMPOSITION` (cheap); **the final position must go through the
   shell's `IFolderView::SelectAndPositionItems`** (`src/platform/win32/ShellInterop.cs`): changing only
   the list-view control leaves explorer's own layout unchanged, and the next desktop refresh puts the

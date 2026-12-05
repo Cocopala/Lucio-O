@@ -29,6 +29,12 @@ public partial class IconPusher : Node
 	[Export] public float UltPushDistance { get; set; } = 360f;
 	/// <summary>The barrier's slide is slower than a skill's, so the shove reads as heavier.</summary>
 	[Export] public float UltSlideDuration { get; set; } = 0.45f;
+	/// <summary>How long an icon the barrier pushed wears its shield and stays locked where it landed (s).</summary>
+	[Export] public float ShieldSeconds { get; set; } = 5f;
+	/// <summary>How often shielded icons are checked for having been dragged away (s).</summary>
+	[Export] public float ShieldCheckInterval { get; set; } = 0.1f;
+	/// <summary>A shielded icon farther than this (px) from its spot counts as moved and is put back.</summary>
+	[Export] public float ShieldTolerance { get; set; } = 3f;
 
 	private struct Push
 	{
@@ -37,6 +43,9 @@ public partial class IconPusher : Node
 		public Vector2 To;
 		public float Time;
 		public float Duration;
+		/// <summary>A barrier push: the icon gets a shield when it lands, with these bounds.</summary>
+		public bool Shield;
+		public Rect2 Bounds;
 	}
 
 	private readonly List<DesktopIcon> _icons = new();
@@ -52,6 +61,9 @@ public partial class IconPusher : Node
 	/// <summary>Same for the ultimate's ring; while it runs, skill casts do not push.</summary>
 	private bool _barrierSweeping;
 	private bool _log;
+	private readonly IconShields _shields = new();
+	private ShieldLayer? _shieldLayer;
+	private float _untilShieldCheck;
 
 	public void Bind(PetController pet, FxLayer fx, float bodyRadius, Rect2I screenRect, Vector2I nativeOffset)
 	{
@@ -67,6 +79,9 @@ public partial class IconPusher : Node
 		_log = Array.IndexOf(OS.GetCmdlineUserArgs(), "--debug-icons") >= 0;
 		pet.SkillCast += OnSkillCast;
 		pet.UltCast += OnUltCast;
+		_shieldLayer = new ShieldLayer { Name = "Shields", Duration = ShieldSeconds };
+		AddChild(_shieldLayer);
+		_shieldLayer.Bind(_shields, _screen.Position);
 		if (_log)
 		{
 			bool read = _desktop.CollectVisible(_icons);
@@ -104,6 +119,36 @@ public partial class IconPusher : Node
 			Sweep();
 		}
 		Slide((float)delta);
+		GuardShields((float)delta);
+	}
+
+	/// <summary>Ages the shields and puts any shielded icon that was dragged away back on its spot.</summary>
+	private void GuardShields(float dt)
+	{
+		if (!_shields.Any)
+		{
+			return;
+		}
+		_shields.Step(dt, ShieldSeconds);
+		_untilShieldCheck -= dt;
+		if (_untilShieldCheck > 0f || !Enabled)
+		{
+			return;
+		}
+		_untilShieldCheck = ShieldCheckInterval;
+		foreach (IconShields.Shield shield in _shields.Items)
+		{
+			if (IsSliding(shield.Index) || _desktop!.ShellPosition(shield.Index) is not Vector2 current
+				|| !IconShields.IsMoved(current, shield.Locked, ShieldTolerance))
+			{
+				continue;
+			}
+			_desktop.Place(shield.Index, shield.Locked);
+			if (_log)
+			{
+				GD.Print($"[icons] shield #{shield.Index}: moved to {current}, put back at {shield.Locked}");
+			}
+		}
 	}
 
 	private void OnSkillCast(PetMode mode)
@@ -164,11 +209,13 @@ public partial class IconPusher : Node
 			Vector2 shift = SoundBarrier.Shift(origin, icon.Bounds, UltPushDistance, _screen);
 			if (shift.LengthSquared() < 1f)
 			{
+				// Already against the edge: it still gets its shield, right where it is.
+				_shields.Add(icon.Index, icon.Position, icon.Bounds);
 				continue;
 			}
 			// A skill push still sliding this icon gives way to the barrier.
 			_pushes.RemoveAll(p => p.Index == icon.Index);
-			_pushes.Add(new Push { Index = icon.Index, From = icon.Position, To = icon.Position + shift, Duration = UltSlideDuration });
+			_pushes.Add(new Push { Index = icon.Index, From = icon.Position, To = icon.Position + shift, Duration = UltSlideDuration, Shield = true, Bounds = new Rect2(icon.Bounds.Position + shift, icon.Bounds.Size) });
 			if (_log)
 			{
 				GD.Print($"[icons] barrier push #{icon.Index} at {icon.Bounds.GetCenter()} by {shift}");
@@ -191,7 +238,7 @@ public partial class IconPusher : Node
 		float multiplier = front.Mode == PetMode.Speed ? SpeedPushMultiplier : 1f;
 		for (int i = 0; i < _icons.Count; i++)
 		{
-			if (_hit[i])
+			if (_hit[i] || _shields.IsShielded(_icons[i].Index))
 			{
 				continue;
 			}
@@ -244,6 +291,10 @@ public partial class IconPusher : Node
 				if (_log)
 				{
 					GD.Print($"[icons] placed #{push.Index} at {push.To}, explorer says {_desktop.ShellPosition(push.Index)}");
+				}
+				if (push.Shield)
+				{
+					_shields.Add(push.Index, push.To, push.Bounds);
 				}
 				_pushes.RemoveAt(i);
 			}
